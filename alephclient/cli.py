@@ -26,7 +26,24 @@ def _write_result(stream, result):
         stream.write("\n")
 
 
-@click.group()
+class AlephClientGroup(click.Group):
+    def invoke(self, ctx):
+        # Click runs this group callback before it handles a subcommand's
+        # --help, and it clears the pending args first. Remember a help
+        # request so the callback can skip the host check.
+        # Click 8 stores the subcommand in _protected_args and warns if the
+        # public property is read. Click 7 only has protected_args.
+        protected = getattr(ctx, "_protected_args", None)
+        if protected is None:
+            protected = ctx.protected_args
+        pending = [*protected, *ctx.args]
+        if ctx.obj is None:
+            ctx.obj = {}
+        ctx.obj["help_requested"] = any(arg in ("-h", "--help") for arg in pending)
+        return super().invoke(ctx)
+
+
+@click.group(cls=AlephClientGroup)
 @click.option(
     "--host", default=settings.HOST, metavar="HOST", help="Aleph API host URL"
 )
@@ -51,6 +68,8 @@ def cli(ctx, host, api_key, retries):
     logging.getLogger("urllib3").setLevel(logging.WARNING)
     logging.getLogger("httpstream").setLevel(logging.WARNING)
     if not host:
+        if ctx.resilient_parsing or (ctx.obj or {}).get("help_requested"):
+            return
         raise click.BadParameter("Missing Aleph host URL")
     if ctx.obj is None:
         ctx.obj = {}
