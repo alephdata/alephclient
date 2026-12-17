@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import requests
 from pathlib import Path
@@ -8,6 +9,27 @@ from urllib.parse import urlparse, urljoin
 from alephclient.api import AlephAPI
 
 log = logging.getLogger(__name__)
+
+# Stay under common NAME_MAX limits (Linux is often 255 bytes). A longer
+# name raises OSError ENAMETOOLONG and aborts the rest of the download.
+MAX_FILENAME_LENGTH = 200
+
+
+def _fit_filename(file_name: str) -> str:
+    if len(file_name) <= MAX_FILENAME_LENGTH:
+        return file_name
+    suffix = Path(file_name).suffix
+    if len(suffix) > 40:
+        suffix = suffix[:40]
+    digest = hashlib.sha1(file_name.encode("utf-8", errors="replace")).hexdigest()[:8]
+    marker = f"-{digest}"
+    keep = MAX_FILENAME_LENGTH - len(suffix) - len(marker)
+    if keep < 1:
+        shortened = (digest + suffix)[:MAX_FILENAME_LENGTH]
+    else:
+        shortened = file_name[:keep] + marker + suffix
+    log.warning("Filename is %d characters; saving as %s", len(file_name), shortened)
+    return shortened
 
 
 def _fix_path(prefix: Optional[str]):
@@ -32,7 +54,7 @@ def fetch_archive(url: str, path: Path):
 
 
 def fetch_object(api: AlephAPI, path: Path, entity: Dict, overwrite: bool = False):
-    file_name = _get_filename(entity)
+    file_name = _fit_filename(str(_get_filename(entity)))
     path.mkdir(exist_ok=True, parents=True)
     object_path = path.joinpath(file_name)
     url = entity.get("links", {}).get("file")
